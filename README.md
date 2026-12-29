@@ -33,6 +33,26 @@ Beat tracking runs in a Web Worker (`src/beat-worker.js`) so the page stays resp
 - **Smooth playback**: audio time is read every animation frame, the current cell/cell glow,
   beat pulse pips and the grid scroll (lerped) follow playback. Scrolling the grid by hand
   pauses auto-follow; press **◎ Follow** (or play) to resume.
+- **Chord sheet** (`📄 Chord sheet`): **4 bars per line**. Each bar shows one chord, or two
+  when the chord changes on the half-bar (`| G Em | C D | G Em | C D |`), `–` = same chord
+  list as the bar before; every line starts with a real chord. Sections: lines that repeat
+  back-to-back are merged into one phrase section, a pattern that comes back later is named
+  Verse / Chorus / Bridge (1, 2, …), single-use blocks are grouped 4 lines at a time. Bar
+  origin is re-checked against the chord flow (half-bar changes + repeated 4-bar phrases);
+  pickup (partial) and silence bars at the start/end are dropped.
+- **Export** (`Export sheet`): popup to choose **Print / Save as PDF**, **PNG image** (A4), or
+  **Copy text**. Header shows song title, artist, tempo, detected key and transpose; footer
+  is `© Tharun Prabashwara`.
+- **Audio transpose**: Transpose ± shifts the playing audio too (SoundTouch AudioWorklet,
+  `src/player.js`), so you can play along in any key. At transpose 0 the element is routed
+  straight out (no worklet in the path); when a transpose is active the ~133 ms worklet
+  latency is subtracted from the playback clock so the chords stay in sync.
+- **Note names are written with flats** (`Db`, `Eb`, `Gb`, `Ab`, `Bb`), never sharps.
+- **Auto-follow**: the grid scrolls to keep the active red cell centred (the scroll is
+  rect-based so it works regardless of page scroll); scrolling by hand pauses it, press
+  **◎ Follow** or play to resume.
+- **PWA**: `manifest.webmanifest` + `sw.js` — installable on Android / iPhone home screen;
+  app shell + heavy assets cached, app code is network-first (updates land immediately).
 
 ## Run it
 
@@ -55,6 +75,10 @@ Open http://127.0.0.1:8765/ in Chrome or Edge. Type a song name and pick a resul
 | `src/store.js` | IndexedDB favourites store |
 | `src/cqt.js`, `src/fft.js`, `src/plan.js` | CQT feature extraction (matches librosa 0.11) |
 | `src/diagrams.js` | guitar/ukulele fretboard SVG, piano keys SVG |
+| `src/sheet.js` | chord sheet: bars, auto sections, key detection, `–` layout, origin alignment |
+| `src/player.js` | SoundTouch AudioWorklet pitch shift (audio transpose) + plain fallback |
+| `manifest.webmanifest`, `sw.js`, `assets/icons/` | PWA manifest, service worker, icons |
+| `assets/soundtouch/` | SoundTouchJS AudioWorklet (MPL-2.0) |
 | `src/diag.html` | self-test: `?mode=cqt` compares CQT with librosa reference, `?mode=model` runs a C-major triad |
 | `assets/models/chordnet.onnx` + `cqt-plan.bin` + `config.json` | from [musetric/chordmini-onnx](https://huggingface.co/musetric/chordmini-onnx) (MIT) |
 | `assets/models/beat/` | madmom beat/downbeat weights ported to JS by [BeatTrackerJS](https://github.com/mathigatti/BeatTrackerJS) (MIT / BSD) |

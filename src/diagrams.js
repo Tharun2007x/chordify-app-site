@@ -1,5 +1,6 @@
 const NOTE_INDEX = { C: 0, 'C#': 1, Db: 1, D: 2, 'D#': 3, Eb: 3, E: 4, F: 5, 'F#': 6, Gb: 6, G: 7, 'G#': 8, Ab: 8, A: 9, 'A#': 10, Bb: 10, B: 11 };
-const SHARP_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+// display names use flats only (Bb, Ab, Db, Eb, Gb) — no C#/D# style sharps
+const SHARP_NAMES = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
 
 const dbCache = {};
 
@@ -32,6 +33,19 @@ const SUFFIX_MAP = {
   hdim7: 'm7b5', sus2: 'sus2', sus4: 'sus4',
 };
 
+// The guitar db spells its keys Csharp / Fsharp; the ukulele db uses Db / Gb.
+const ENHARMONIC = {
+  'C#': ['Db', 'Csharp'], Db: ['C#', 'Csharp'], 'D#': ['Eb'], Eb: ['D#'],
+  'F#': ['Gb', 'Fsharp'], Gb: ['F#', 'Fsharp'], 'G#': ['Ab'], Ab: ['G#'],
+  'A#': ['Bb'], Bb: ['A#'],
+};
+
+const dbKey = (db, root) => {
+  if (root in db.chords) return root;
+  for (const alt of ENHARMONIC[root] || []) if (alt in db.chords) return alt;
+  return null;
+};
+
 /** Returns the chord-db entry { frets, fingers, baseFret, barres } or null. */
 export function findGrip(db, label) {
   if (!db || !label || label === 'N' || label === 'X') return null;
@@ -40,7 +54,7 @@ export function findGrip(db, label) {
   const quality = colon >= 0 ? label.slice(colon + 1) : 'maj';
   const suffix = SUFFIX_MAP[quality];
   if (!suffix) return null;
-  const key = root in db.chords ? root : (root === 'A#' ? 'Bb' : root === 'D#' ? 'Eb' : root === 'G#' ? 'Ab' : root === 'C#' ? 'Db' : root === 'F#' ? 'Gb' : null);
+  const key = dbKey(db, root);
   if (!key) return null;
   const list = db.chords[key];
   if (!list) return null;

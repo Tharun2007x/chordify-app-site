@@ -2,8 +2,16 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ChordFinder — chords for any song</title>
+<meta name="theme-color" content="#d94f2b">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="assets/icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="ChordFinder">
 <link rel="stylesheet" href="src/style.css">
 </head>
 <body>
@@ -22,7 +30,10 @@
       <h1>Type a song. Get the chords.</h1>
       <p class="sub">Search YouTube or upload a file — chords, beats and bars are worked out right here in your browser.</p>
       <form class="search" id="searchForm">
-        <input id="searchInput" type="search" placeholder="e.g. Shape of You — Ed Sheeran" autocomplete="off" spellcheck="false">
+        <div class="search-field">
+          <input id="searchInput" type="search" placeholder="e.g. Shape of You — Ed Sheeran" autocomplete="off" spellcheck="false">
+          <button type="button" class="search-clear hidden" id="searchClear" aria-label="Clear search">×</button>
+        </div>
         <button class="btn primary" type="submit" id="searchBtn">Search</button>
       </form>
       <div class="alt-row">
@@ -57,11 +68,11 @@
   <section id="result" class="result hidden">
     <div class="track-head">
       <img id="trackThumb" class="track-thumb" alt="" hidden>
-      <div>
+      <div class="track-info">
         <div class="track-title" id="trackTitle">—</div>
         <div class="track-sub" id="trackSub"></div>
       </div>
-      <button class="btn small" id="backBtn">← New search</button>
+      <button class="btn small" id="backBtn">⌂ Home</button>
     </div>
 
     <div class="player-card">
@@ -107,20 +118,58 @@
         </select>
       </div>
       <div class="tool"><label>Export</label>
-        <button class="btn small" id="exportBtn">Chords JSON</button>
+        <button class="btn small" id="exportBtn">Export sheet</button>
       </div>
       <div class="tool"><label>Scroll</label>
         <button class="btn small" id="followBtn">◎ Following</button>
+      </div>
+      <div class="tool">
+        <button class="btn small" id="sheetToggleBtn">📄 Chord sheet</button>
       </div>
     </div>
 
     <div class="grid-wrap" id="gridWrap">
       <div class="grid" id="grid"></div>
     </div>
-    <div class="grid-legend">Bars are split into beats · the highlighted cell is the chord sounding right now · click a cell to jump there</div>
-    <div class="grid-legend" id="meterGuess"></div>
+
+    <div class="sheet-panel hidden" id="sheetPanel">
+      <div class="sheet-head">
+        <div class="sheet-title">Chord sheet</div>
+        <button class="btn small" id="sheetPrintBtn">Print / PDF</button>
+      </div>
+      <div class="sheet-meta" id="sheetMeta"></div>
+      <pre class="sheet-text" id="sheetText"></pre>
+    </div>
   </section>
 </main>
+
+<footer class="site-footer">
+  <span class="copy" id="copyLine">© Tharun Prabashwara</span>
+  <span class="foot-note">Chords &amp; beats detected in your browser</span>
+</footer>
+
+<!-- EXPORT MODAL -->
+<div class="modal hidden" id="exportModal" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <div class="modal-title">Export chord sheet</div>
+    <div class="modal-sub">Pick a format. Your song title, key, tempo and transpose are included on the sheet.</div>
+    <div class="modal-opts">
+      <button class="modal-opt" id="expPdf">
+        <span class="mo-icon">🖨</span>
+        <span><span class="mo-name">Print / Save as PDF</span><span class="mo-desc">Clean A4 sheet — use “Save as PDF” in the print dialog</span></span>
+      </button>
+      <button class="modal-opt" id="expPng">
+        <span class="mo-icon">🖼</span>
+        <span><span class="mo-name">PNG image</span><span class="mo-desc">A4-sized picture you can share in chat or save to photos</span></span>
+      </button>
+      <button class="modal-opt" id="expTxt">
+        <span class="mo-icon">📋</span>
+        <span><span class="mo-name">Copy text</span><span class="mo-desc">Plain-text chord sheet to your clipboard</span></span>
+      </button>
+    </div>
+    <button class="btn modal-cancel" id="expCancel">Cancel</button>
+  </div>
+</div>
 
 <div class="toast hidden" id="toast"></div>
 

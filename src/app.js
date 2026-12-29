@@ -3,6 +3,8 @@ import { analyze, decodeBeatSync, snapSegmentsToGrid } from './chords.js';
 import { searchYoutube, fetchAudio } from './yt.js';
 import { loadDiagramDb, gripSvg, pianoSvg, transposeLabel } from './diagrams.js';
 import { listFavorites, saveFavorite, deleteFavorite } from './store.js';
+import { Player } from './player.js';
+import { buildBars, buildSections, renderSheet as renderSheetText, detectKey, alignOrigin, dominantChord } from './sheet.js';
 
 const $ = (id) => document.getElementById(id);
 const TARGET_SR = 22050;
@@ -32,6 +34,9 @@ let followMode = true;
 let currentTime = 0;
 let prevBeatTime = -1;
 let lastUiBeatKey = '';
+let player = null;
+let sheetSections = null;
+let detectedKey = 'C';
 
 function toast(msg, isErr = false) {
   const t = $('toast');
@@ -53,16 +58,19 @@ function fmtTime(sec) {
   return m + ':' + String(s).padStart(2, '0');
 }
 
+const QUALITY_SUFFIX = {
+  maj: '', min: 'm', min6: 'm6', maj6: '6', min7: 'm7', minmaj7: 'mmaj7',
+  maj7: 'maj7', '7': '7', dim7: 'dim7', hdim7: 'm7b5', dim: 'dim', aug: 'aug',
+  sus2: 'sus2', sus4: 'sus4',
+};
+
 function chordParts(label) {
   if (label === 'N') return { root: 'N', suffix: '–' };
   if (label === 'X') return { root: 'X', suffix: '?' };
   const idx = label.indexOf(':');
   const root = idx >= 0 ? label.slice(0, idx) : label;
   const quality = idx >= 0 ? label.slice(idx + 1) : 'maj';
-  let suffix = '';
-  if (quality === 'maj') suffix = '';
-  else if (quality === 'min') suffix = 'm';
-  else suffix = quality;
+  const suffix = quality in QUALITY_SUFFIX ? QUALITY_SUFFIX[quality] : quality;
   return { root, suffix };
 }
 
@@ -144,8 +152,12 @@ function setPlayerSource(buffer, type) {
   audioBlob = blob;
   audioType = type || 'audio/wav';
   currentObjectUrl = URL.createObjectURL(blob);
-  audio.src = currentObjectUrl;
-  audio.load();
+  player.load(currentObjectUrl);
+  player.setSemitones(signedTranspose());
+}
+
+function signedTranspose() {
+  return transpose > 6 ? transpose - 12 : transpose;
 }
 
 /* ---------------- beat worker ---------------- */
@@ -304,9 +316,16 @@ function beatIndexAt(t) {
   return -1;
 }
 
+function heardTime() {
+  const audio = $('audio');
+  const raw = player ? player.currentTime : (audio.currentTime || 0);
+  // transposed audio comes out of the worklet ~133 ms late: show what is heard
+  return Math.max(0, raw - (audio.paused ? 0 : (player ? player.latency : 0)));
+}
+
 function updatePlayback(force = false) {
   const audio = $('audio');
-  const t = audio.currentTime || currentTime;
+  const t = heardTime();
   currentTime = t;
   $('curTime').textContent = fmtTime(t);
   $('durTime').textContent = fmtTime(duration);
@@ -357,7 +376,11 @@ let scrollTarget = null;
 function scrollToRow(row) {
   const wrap = $('gridWrap');
   if (!wrap) return;
-  const top = row.offsetTop - wrap.clientHeight / 2 + row.clientHeight / 2;
+  // rect-based math: offsetTop is relative to the page, not the scroll box
+  const wr = wrap.getBoundingClientRect();
+  const rr = row.getBoundingClientRect();
+  const rowTopInContent = wrap.scrollTop + (rr.top - wr.top) - wrap.clientTop;
+  const top = rowTopInContent + rr.height / 2 - wrap.clientHeight / 2;
   scrollTarget = Math.max(0, Math.min(wrap.scrollHeight - wrap.clientHeight, top));
 }
 
@@ -405,7 +428,7 @@ function startClock() {
     const audio = $('audio');
     if (!audio.paused && resultVisible()) {
       updatePlayback();
-      pulseBeat(audio.currentTime);
+      pulseBeat(heardTime());
     }
     tickScroll();
     requestAnimationFrame(loop);
@@ -414,6 +437,28 @@ function startClock() {
 }
 
 const resultVisible = () => !$('result').classList.contains('hidden');
+
+/* ---------------- back to home ---------------- */
+
+function goHome() {
+  const audio = $('audio');
+  audio.pause();
+  show('result', false);
+  show('analysis', false);
+  show('home', true);
+  // reset the search state: clear box, results and status, then show favourites
+  searchStatusReset();
+  loadFavorites();
+}
+
+function searchStatusReset() {
+  $('searchInput').value = '';
+  $('searchClear').classList.add('hidden');
+  $('results').classList.add('hidden');
+  $('results').innerHTML = '';
+  $('searchStatus').classList.add('hidden');
+  $('searchStatus').textContent = '';
+}
 
 /* ---------------- analysis flow ---------------- */
 
@@ -435,18 +480,61 @@ function applyMeter() {
   const autoOpt = $('meterSel').querySelector('option[value="auto"]');
   autoOpt.textContent = `Auto — ${auto}/4 detected`;
   beatInfo.meter = meterOverride || auto;
-  if (meterOverride) beatInfo.origin = beatInfo.origin % beatInfo.meter;
+  const prevOrigin = beatInfo.origin || 0;
+  if (meterOverride) {
+    beatInfo.origin = beatInfo.origin % beatInfo.meter;
+  } else if (beatInfo.grid.length) {
+    // with the meter settled, re-check which beat is "1" from the chord flow
+    const probe = buildBeatCells();
+    beatInfo.origin = alignOrigin(probe, beatInfo.meter, prevOrigin) % beatInfo.meter;
+  }
   renderGrid();
-  updateMeterHint();
+  updateSheet();
+}
+
+/** Rebuild the auto section structure from the current bars and key. */
+function refreshSheetData() {
+  const bars = buildBars(beatMap);
+  sheetSections = buildSections(bars, 4, beatInfo.meter || 4);
+  const weighted = bars.map((b) => ({ chord: dominantChord(b.cells), weight: b.cells.length }));
+  detectedKey = detectKey(weighted);
+}
+
+function updateSheet() {
+  refreshSheetData();
+  const text = renderSheetText(sheetSections, { semitones: signedTranspose() });
+  const sheet = $('sheetText');
+  if (sheet) sheet.textContent = text;
+  const meta = $('sheetMeta');
+  if (meta) meta.textContent = sheetMeta();
+  return text;
+}
+
+function sheetMeta() {
+  const t = signedTranspose();
+  const sign = t > 0 ? '+' + t : '' + t;
+  const keyShifted = t ? `${detectedKey} → ${transposeLabel(detectedKey.replace(/m$/, '') + ':maj', t).replace(/:maj$/, '')}${/m$/.test(detectedKey) ? 'm' : ''}` : detectedKey;
+  const parts = [];
+  if (currentTrack && currentTrack.title) parts.push(currentTrack.title);
+  if (currentTrack && currentTrack.author) parts.push('by ' + currentTrack.author.split(' · ')[0]);
+  if (beatInfo.bpm) parts.push('Tempo: ' + Math.round(beatInfo.bpm) + ' BPM');
+  if (detectedKey) parts.push('Key: ' + (t ? `${detectedKey} (${sign} → ${keyShifted.split('→')[1].trim()})` : detectedKey));
+  if (t) parts.push('Transpose: ' + sign);
+  parts.push(beatInfo.meter + '/4');
+  return parts.join(' · ');
+}
+
+function sheetExportText() {
+  const body = renderSheetText(sheetSections, { semitones: signedTranspose() });
+  const head = sheetMeta();
+  const foot = '© Tharun Prabashwara — ChordFinder';
+  return `${head}\n${'='.repeat(Math.min(80, head.length))}\n\n${body}\n\n${foot}`;
 }
 
 function updateMeterHint() {
-  const s = beatInfo.meterScores || null;
   const guess = $('meterGuess');
-  if (!beatInfo.grid.length) { guess.textContent = ''; return; }
-  const m = beatInfo.meter;
-  guess.textContent = `Time signature: ${m}/4 ${meterOverride ? '(set by you)' : '(detected automatically from the downbeats)'}` +
-    (s ? ' · confidence ' + Object.entries(s).map(([k, v]) => k + '/' + Math.round(v * 10) / 10).join('  ') : '');
+  if (!guess) return;
+  guess.textContent = '';
 }
 
 async function processAudio({ arrayBuffer, audioTypeHint, title, sub, thumb, kind, videoId }) {
@@ -505,6 +593,10 @@ async function processAudio({ arrayBuffer, audioTypeHint, title, sub, thumb, kin
     currentTrack = { kind: kind || 'file', videoId: videoId || null, title, author: sub || '', thumb: thumb || '' };
     meterOverride = 0;
     $('meterSel').value = 'auto';
+    if (beatInfo.grid.length && beatInfo.meter) {
+      const probe = buildBeatCells();
+      beatInfo.origin = alignOrigin(probe, beatInfo.meter, beatInfo.origin || 0) % beatInfo.meter;
+    }
     applyMeter();
     refreshFavButton();
 
@@ -530,6 +622,7 @@ async function processAudio({ arrayBuffer, audioTypeHint, title, sub, thumb, kin
     followMode = true;
     updateFollowButton();
     renderGrid();
+    updateSheet();
     $('gridWrap').scrollTop = 0;
     scrollTarget = null;
     startClock();
@@ -665,6 +758,7 @@ async function openFavorite(record) {
     followMode = true;
     updateFollowButton();
     renderGrid();
+    updateSheet();
     $('gridWrap').scrollTop = 0;
     scrollTarget = null;
     startClock();
@@ -851,24 +945,32 @@ function updateFollowButton() {
 
 function wire() {
   $('searchForm').addEventListener('submit', doSearch);
+  const si = $('searchInput');
+  const sc = $('searchClear');
+  si.addEventListener('input', () => {
+    sc.classList.toggle('hidden', si.value.length === 0);
+  });
+  sc.addEventListener('click', () => {
+    si.value = '';
+    sc.classList.add('hidden');
+    $('results').classList.add('hidden');
+    $('results').innerHTML = '';
+    $('searchStatus').classList.add('hidden');
+    si.focus();
+  });
   $('pickBtn').addEventListener('click', () => $('fileInput').click());
   $('fileInput').addEventListener('change', () => {
     if ($('fileInput').files[0]) handleFile($('fileInput').files[0]);
     $('fileInput').value = '';
   });
   $('demoBtn').addEventListener('click', handleDemo);
-  $('backBtn').addEventListener('click', () => {
-    $('audio').pause();
-    show('result', false);
-    show('analysis', false);
-    show('home', true);
-    loadFavorites();
-  });
+  $('backBtn').addEventListener('click', goHome);
   $('favBtn').addEventListener('click', toggleFavorite);
 
   const audio = $('audio');
+  player = new Player(audio);
   $('playBtn').addEventListener('click', () => {
-    if (audio.paused) audio.play(); else audio.pause();
+    if (audio.paused) player.play().catch(() => {}); else player.pause();
   });
   audio.addEventListener('play', () => {
     $('playBtn').textContent = '❚❚';
@@ -910,13 +1012,16 @@ function wire() {
 
   const setTranspose = (v) => {
     transpose = ((v % 12) + 12) % 12;
-    $('trVal').textContent = transpose > 6 ? transpose - 12 : transpose;
+    const signed = transpose > 6 ? transpose - 12 : transpose;
+    $('trVal').textContent = signed;
     const tv = $('trVal');
     tv.classList.remove('pop');
     void tv.offsetWidth;
     tv.classList.add('pop');
     lastUiBeatKey = '';
+    player.setSemitones(signed);
     renderGrid();
+    updateSheet();
   };
   $('trDown').addEventListener('click', () => setTranspose(transpose - 1));
   $('trUp').addEventListener('click', () => setTranspose(transpose + 1));
@@ -931,23 +1036,174 @@ function wire() {
     applyMeter();
   });
 
-  $('exportBtn').addEventListener('click', () => {
-    const data = {
-      title: currentTrack ? currentTrack.title : '',
-      duration, bpm: beatInfo.bpm, meter: beatInfo.meter, transpose,
-      beats: beatInfo.grid,
-      segments: segments.map((s) => ({ start: s.start, end: s.end, chord: s.label, display: displayChord(s.label) })),
-    };
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  $('exportBtn').addEventListener('click', openExportModal);
+  $('expCancel').addEventListener('click', closeExportModal);
+  $('exportModal').addEventListener('click', (e) => { if (e.target === $('exportModal')) closeExportModal(); });
+  $('expTxt').addEventListener('click', () => {
+    copySheetText();
+    closeExportModal();
+  });
+  $('expPdf').addEventListener('click', () => {
+    closeExportModal();
+    printSheet();
+  });
+  $('expPng').addEventListener('click', () => {
+    closeExportModal();
+    exportSheetPng();
+  });
+  $('sheetToggleBtn').addEventListener('click', () => {
+    const p = $('sheetPanel');
+    p.classList.toggle('hidden');
+    $('sheetToggleBtn').classList.toggle('on', !p.classList.contains('hidden'));
+    if (!p.classList.contains('hidden')) updateSheet();
+  });
+  $('sheetPrintBtn').addEventListener('click', openExportModal);
+}
+
+/* ---------------- export ---------------- */
+
+function openExportModal() {
+  updateSheet();
+  $('exportModal').classList.remove('hidden');
+  $('exportModal').classList.remove('in');
+  void $('exportModal').offsetWidth;
+  $('exportModal').classList.add('in');
+}
+
+function closeExportModal() {
+  $('exportModal').classList.add('hidden');
+}
+
+async function copySheetText() {
+  const text = sheetExportText();
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('Chord sheet copied to clipboard');
+  } catch (e) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); toast('Chord sheet copied to clipboard'); } catch { toast('Copy failed', true); }
+    ta.remove();
+  }
+}
+
+function sheetPrintHtml() {
+  const meta = sheetMeta();
+  const body = renderSheetText(sheetSections, { semitones: signedTranspose() });
+  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(currentTrack ? currentTrack.title : 'Chord sheet')}</title>
+<style>
+  body { font-family: Georgia, 'Times New Roman', serif; color: #111; margin: 28px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .meta { font-size: 12px; color: #444; margin-bottom: 16px; border-bottom: 1px solid #bbb; padding-bottom: 8px; }
+  pre { font-family: 'Courier New', monospace; font-size: 12px; line-height: 1.55; white-space: pre-wrap; }
+  .foot { margin-top: 24px; border-top: 1px solid #bbb; padding-top: 6px; font-size: 12px; color: #555; }
+  @media print { body { margin: 14mm; } }
+</style></head><body>
+<h1>${esc(currentTrack ? currentTrack.title : 'Chord sheet')}</h1>
+<div class="meta">${esc(meta)}</div>
+<pre>${esc(body)}</pre>
+<div class="foot">© Tharun Prabashwara — ChordFinder</div>
+</body></html>`;
+}
+
+function printSheet() {
+  const w = window.open('', '_blank', 'width=900,height=700');
+  if (!w) { toast('Popup blocked — allow popups for printing', true); return; }
+  w.document.write(sheetPrintHtml());
+  w.document.close();
+  w.focus();
+  setTimeout(() => { try { w.print(); } catch {} }, 300);
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function exportSheetPng() {
+  const scale = 2;
+  const W = 1240;
+  const H = 1754;
+  const cv = document.createElement('canvas');
+  cv.width = W * scale;
+  cv.height = H * scale;
+  const ctx = cv.getContext('2d');
+  ctx.scale(scale, scale);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, W, H);
+
+  const margin = 70;
+  let y = 110;
+  ctx.fillStyle = '#111';
+  ctx.font = 'bold 40px Georgia, serif';
+  ctx.fillText(currentTrack ? currentTrack.title : 'Chord sheet', margin, y);
+  y += 40;
+  ctx.font = '20px Georgia, serif';
+  ctx.fillStyle = '#555';
+  ctx.fillText(sheetMeta(), margin, y);
+  y += 22;
+  ctx.strokeStyle = '#c9c4b8';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(margin, y);
+  ctx.lineTo(W - margin, y);
+  ctx.stroke();
+  y += 42;
+
+  const body = renderSheetText(sheetSections, { semitones: signedTranspose() });
+  ctx.font = '22px "Courier New", monospace';
+  ctx.fillStyle = '#111';
+  for (const line of body.split('\n')) {
+    if (line.startsWith('[')) {
+      ctx.font = 'bold 24px Georgia, serif';
+      ctx.fillStyle = '#d94f2b';
+      ctx.fillText(line, margin, y);
+      ctx.font = '22px "Courier New", monospace';
+      ctx.fillStyle = '#111';
+    } else {
+      ctx.fillText(line, margin, y);
+    }
+    y += 30;
+    if (y > H - 120) break;
+  }
+  ctx.strokeStyle = '#c9c4b8';
+  ctx.beginPath();
+  ctx.moveTo(margin, H - 70);
+  ctx.lineTo(W - margin, H - 70);
+  ctx.stroke();
+  ctx.font = '18px Georgia, serif';
+  ctx.fillStyle = '#666';
+  ctx.fillText('© Tharun Prabashwara — ChordFinder', margin, H - 40);
+
+  cv.toBlob((blob) => {
+    if (!blob) { toast('PNG export failed', true); return; }
     const a = document.createElement('a');
+    const name = ((currentTrack && currentTrack.title) || 'chord-sheet').replace(/[^\w\- ]+/g, '').trim() || 'chord-sheet';
     a.href = URL.createObjectURL(blob);
-    a.download = 'chords.json';
+    a.download = name + '.png';
     a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+    toast('PNG saved');
+  }, 'image/png');
+}
+
+function registerServiceWorker() {
+  if (!('serviceWorker' in navigator)) return;
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('sw.js').catch((e) => console.warn('sw register', e));
   });
 }
 
 wire();
+registerServiceWorker();
 loadEngine().then(() => {
   loadDiagrams().catch((e) => console.warn('diagram db', e));
   loadFavorites().catch((e) => console.warn('favourites', e));
