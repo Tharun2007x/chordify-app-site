@@ -1,0 +1,140 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Diag</title>
+</head>
+<body>
+<pre id="out">running...</pre>
+<script src="../assets/ort/ort.wasm.min.js"></script>
+<script type="module">
+import { decodePlan, getCqtFrameCount } from './plan.js';
+import { computeCqt } from './cqt.js';
+import { buildSamples, smoothArgmax, toSegments } from './chords.js';
+
+const out = document.getElementById('out');
+const log = (...a) => { out.textContent += '\n' + a.join(' '); };
+
+function makeTone(freq, amp, seconds, sr = 22050) {
+  const n = Math.round(sr * seconds);
+  const a = new Float32Array(n);
+  for (let i = 0; i < n; i++) a[i] = amp * Math.sin(2 * Math.PI * freq * i / sr);
+  return a;
+}
+
+async function run() {
+  const params = new URLSearchParams(location.search);
+  const mode = params.get('mode') || 'cqt';
+
+  const planRes = await fetch('../assets/models/cqt-plan.bin');
+  const plan = decodePlan(new Uint8Array(await planRes.arrayBuffer()));
+  log('plan ok: generator=' + plan.generator);
+  log('octaves=' + JSON.stringify(plan.octaves));
+
+  const cfg = await (await fetch('../assets/models/config.json')).json();
+  log('model=' + cfg.modelType + ' hop=' + cfg.hopLength + ' frameDur=' + cfg.frameDuration);
+
+  if (mode === 'cqt') {
+    const perfSec = Number(params.get('perf') || 0);
+    if (perfSec) {
+      const n = 22050 * perfSec;
+      const noise = new Float32Array(n);
+      for (let i = 0; i < n; i++) noise[i] = Math.sin(2 * Math.PI * 220 * i / 22050) * 0.2 + Math.sin(i * 0.7) * 0.05;
+      const t0 = performance.now();
+      const r = computeCqt(noise, plan);
+      log(`perf ${perfSec}s: cqt ${(performance.now() - t0).toFixed(0)} ms, frames=${r.frameCount}`);
+    }
+    const tests = [
+      [0, 38.211262], [12, 32.11541], [24, 27.019209], [48, 19.105656],
+      [72, 13.50953], [96, 9.552778], [120, 6.754834], [143, 4.843322],
+    ];
+    for (const [bin, expected] of tests) {
+      const freq = plan.config.fmin * Math.pow(2, bin / plan.config.binsPerOctave);
+      const tone = makeTone(freq, 0.5, 4);
+      const { frameCount, features } = computeCqt(tone, plan);
+      const mid = Math.floor(frameCount / 2);
+      let peak = 0, peakBin = -1;
+      for (let b = 0; b < 144; b++) {
+        const v = features[mid * 144 + b];
+        if (v > peak) { peak = v; peakBin = b; }
+      }
+      const mag = Math.exp(peak) - 1e-6;
+      log(`bin ${bin}: peakBin=${peakBin} mag=${mag.toFixed(3)} expected=${expected} ${peakBin === bin ? 'OK' : 'MISS'}`);
+    }
+    // silence
+    const silence = new Float32Array(4096);
+    const s = computeCqt(silence, plan);
+    log('silence frameCount=' + s.frameCount + ' first=' + s.features[0] + ' expected=' + Math.log(1e-6));
+    const n = makeTone(440, 0.5, 4);
+    log('frameCount(4s)=' + getCqtFrameCount(n.length, plan) + ' cqt=' + computeCqt(n, plan).frameCount);
+
+    if (params.get('model')) {
+      await runModelTests(plan, cfg);
+    }
+  } else if (mode === 'model') {
+    await runModelTests(plan, cfg);
+  }
+  log('DONE');
+  document.title = 'DONE';
+}
+
+async function runModelTests(plan, cfg) {
+  ort.env.wasm.numThreads = 1;
+  ort.env.wasm.wasmPaths = new URL('/assets/ort/', location.href).href;
+  const session = await ort.InferenceSession.create('../assets/models/chordnet.onnx', {
+    executionProviders: ['wasm'],
+  });
+  log('session ok inputs=' + JSON.stringify(session.inputNames) + ' outputs=' + JSON.stringify(session.outputNames));
+
+  // A: C major triad (C4 E4 G4) 6 s
+  const sr = 22050;
+  const n = sr * 6;
+  const pcm = new Float32Array(n);
+  const freqs = [261.63, 329.63, 392.0];
+  for (let i = 0; i < n; i++) {
+    let v = 0;
+    for (const f of freqs) v += 0.2 * Math.sin(2 * Math.PI * f * i / sr);
+    pcm[i] = v;
+  }
+  const { frameCount, features } = computeCqt(pcm, plan);
+  const { samples, runCount } = buildSamples(frameCount, features);
+  const logits = new Float32Array((samples.length / 144) * 170);
+  for (let run = 0; run < runCount; run++) {
+    const input = new ort.Tensor('float32', samples.subarray(run * 16 * 108 * 144, (run + 1) * 16 * 108 * 144), [16, 108, 144]);
+    const t0 = performance.now();
+    const res = await session.run({ features: input });
+    log(`run ${run}: ${(performance.now() - t0).toFixed(0)} ms, logits dims=${res.logits.dims}`);
+    logits.set(res.logits.data, run * 16 * 108 * 170);
+  }
+  const indices = smoothArgmax(logits, frameCount);
+  const segs = toSegments(indices, plan.config.hopLength / plan.config.sampleRate, cfg.chordVocab);
+  log('C major 6s -> frameCount=' + frameCount + ' segments=' + JSON.stringify(segs.slice(0, 10)));
+  let counts = {};
+  for (const s of segs) counts[s.label] = (counts[s.label] || 0) + 1;
+  log('counts=' + JSON.stringify(counts));
+
+  // logit stats: top1 distribution, gap to top2, per-frame max
+  let minL = Infinity, maxL = -Infinity;
+  const gaps = [];
+  const winners = {};
+  for (let f = 0; f < frameCount; f++) {
+    let b1 = -Infinity, b2 = -Infinity, i1 = 0;
+    for (let c = 0; c < 170; c++) {
+      const v = logits[f * 170 + c];
+      if (v < minL) minL = v;
+      if (v > maxL) maxL = v;
+      if (v > b1) { b2 = b1; b1 = v; i1 = c; } else if (v > b2) b2 = v;
+    }
+    gaps.push(b1 - b2);
+    winners[i1] = (winners[i1] || 0) + 1;
+  }
+  gaps.sort((a, b) => a - b);
+  log('logits min=' + minL.toFixed(2) + ' max=' + maxL.toFixed(2) + ' gap median=' + gaps[Math.floor(gaps.length / 2)].toFixed(2) + ' gap p10=' + gaps[Math.floor(gaps.length * 0.1)].toFixed(2));
+  const topWin = Object.entries(winners).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, v]) => k + '=' + cfg.chordVocab[k] + ':' + v);
+  log('raw argmax winners: ' + topWin.join(', '));
+}
+
+run().catch((e) => { log('ERROR: ' + (e && e.stack || e)); document.title = 'ERROR'; });
+</script>
+</body>
+</html>

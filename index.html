@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChordFinder — chords for any song</title>
+<link rel="stylesheet" href="src/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="mark">♪</span>
+    <span>ChordFinder</span>
+  </div>
+  <div class="badge" id="engineBadge">loading engine…</div>
+</header>
+
+<main>
+  <!-- SEARCH / UPLOAD -->
+  <section id="home">
+    <div class="hero">
+      <h1>Type a song. Get the chords.</h1>
+      <p class="sub">Search YouTube or upload a file — chords, beats and bars are worked out right here in your browser.</p>
+      <form class="search" id="searchForm">
+        <input id="searchInput" type="search" placeholder="e.g. Shape of You — Ed Sheeran" autocomplete="off" spellcheck="false">
+        <button class="btn primary" type="submit" id="searchBtn">Search</button>
+      </form>
+      <div class="alt-row">
+        <button class="btn" id="pickBtn">Upload an audio file</button>
+        <button class="btn ghost2" id="demoBtn">Try a demo</button>
+        <input type="file" id="fileInput" accept="audio/*,.mp3,.wav,.ogg,.m4a,.flac" hidden>
+        <span class="hint">MP3 · WAV · OGG · M4A · FLAC</span>
+      </div>
+    </div>
+    <div id="searchStatus" class="search-status hidden"></div>
+    <div id="results" class="results hidden"></div>
+
+    <div id="favSection" class="fav-section hidden">
+      <div class="section-title"><span class="star-ico">★</span> Your favourites</div>
+      <div id="favList" class="fav-list"></div>
+    </div>
+  </section>
+
+  <!-- PROCESSING -->
+  <section id="analysis" class="analysis hidden">
+    <div class="progress-box">
+      <div class="progress-top">
+        <span id="progressLabel">Preparing…</span>
+        <span id="progressPct">0%</span>
+      </div>
+      <div class="bar"><div class="fill" id="progressFill"></div></div>
+      <div class="steps" id="steps"></div>
+    </div>
+  </section>
+
+  <!-- RESULT -->
+  <section id="result" class="result hidden">
+    <div class="track-head">
+      <img id="trackThumb" class="track-thumb" alt="" hidden>
+      <div>
+        <div class="track-title" id="trackTitle">—</div>
+        <div class="track-sub" id="trackSub"></div>
+      </div>
+      <button class="btn small" id="backBtn">← New search</button>
+    </div>
+
+    <div class="player-card">
+      <div class="now">
+        <div class="now-label">Now playing</div>
+        <div class="now-chord" id="nowChord">–</div>
+        <div class="now-meta" id="nowMeta"></div>
+      </div>
+      <div class="diagram" id="diagram"></div>
+      <div class="controls">
+        <button class="btn ghost" id="playBtn" aria-label="Play">▶</button>
+        <button class="btn ghost fav-btn" id="favBtn" aria-label="Add to favourites" title="Save to favourites">☆</button>
+        <div class="time"><span id="curTime">0:00</span> / <span id="durTime">0:00</span></div>
+        <audio id="audio" preload="auto"></audio>
+      </div>
+    </div>
+
+    <div class="beat-pulse" id="beatPulse">
+      <div class="pulse-bars" id="pulseBars"></div>
+    </div>
+
+    <div class="toolbar">
+      <div class="tool"><label>Transpose</label>
+        <div class="stepper">
+          <button class="btn small" id="trDown">−</button>
+          <span id="trVal">0</span>
+          <button class="btn small" id="trUp">+</button>
+        </div>
+      </div>
+      <div class="tool"><label>Instrument</label>
+        <select id="instrument">
+          <option value="guitar">Guitar</option>
+          <option value="ukulele">Ukulele</option>
+          <option value="piano">Piano</option>
+        </select>
+      </div>
+      <div class="tool"><label>Time signature</label>
+        <select id="meterSel">
+          <option value="auto">Auto</option>
+          <option value="3">3/4</option>
+          <option value="4">4/4</option>
+          <option value="6">6/8</option>
+        </select>
+      </div>
+      <div class="tool"><label>Export</label>
+        <button class="btn small" id="exportBtn">Chords JSON</button>
+      </div>
+      <div class="tool"><label>Scroll</label>
+        <button class="btn small" id="followBtn">◎ Following</button>
+      </div>
+    </div>
+
+    <div class="grid-wrap" id="gridWrap">
+      <div class="grid" id="grid"></div>
+    </div>
+    <div class="grid-legend">Bars are split into beats · the highlighted cell is the chord sounding right now · click a cell to jump there</div>
+    <div class="grid-legend" id="meterGuess"></div>
+  </section>
+</main>
+
+<div class="toast hidden" id="toast"></div>
+
+<script src="assets/ort/ort.wasm.min.js"></script>
+<script type="module" src="src/app.js"></script>
+</body>
+</html>
