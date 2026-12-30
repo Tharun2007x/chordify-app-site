@@ -1,4 +1,4 @@
-const VERSION = 'chordfinder-v4';
+const VERSION = 'chordfinder-v5';
 const CORE = [
   './',
   './index.html',

@@ -2,7 +2,7 @@
 // auto sections from the chord pattern, key detection from the chord
 // histogram, plain-text layout.
 
-const NOTE_NAMES = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
+const NOTE_NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 const NOTE_INDEX = { C: 0, 'C#': 1, Db: 1, D: 2, 'D#': 3, Eb: 3, E: 4, F: 5, 'F#': 6, Gb: 6, G: 7, 'G#': 8, Ab: 8, A: 9, 'A#': 10, Bb: 10, B: 11 };
 
 export function parseChord(label) {
@@ -170,7 +170,13 @@ export function alignOrigin(cells, meter, preferred = 0) {
  */
 export function buildSections(bars, blockSize = 4, meter = 4) {
   if (!bars.length) return [];
-  const info = bars.map((b) => ({ bar: b.bar, chords: barChords(b.cells, meter), full: b.cells.length >= meter }));
+  const info = bars.map((b) => ({
+    bar: b.bar,
+    chords: barChords(b.cells, meter),
+    full: b.cells.length >= meter,
+    start: b.cells.length ? b.cells[0].start : null,
+    end: b.cells.length ? b.cells[b.cells.length - 1].end : null,
+  }));
   const isRest = (x) => x.chords.length === 1 && x.chords[0] === 'N';
   let from = 0;
   let to = info.length;
@@ -184,7 +190,12 @@ export function buildSections(bars, blockSize = 4, meter = 4) {
   const lines = [];
   for (let i = 0; i < list.length; i += blockSize) {
     const slice = list.slice(i, i + blockSize);
-    lines.push({ bars: slice, sig: slice.map((b) => b.chords.join(' ')).join(' | ') });
+    lines.push({
+      bars: slice,
+      sig: slice.map((b) => b.chords.join(' ')).join(' | '),
+      start: slice[0].start,
+      end: slice[slice.length - 1].end,
+    });
   }
 
   // a phrase is a run of `p` lines that repeats back-to-back at least twice
@@ -248,9 +259,13 @@ export function buildSections(bars, blockSize = 4, meter = 4) {
       else name = 'Bridge';
     }
     counts[name] = (counts[name] || 0) + 1;
+    const first = r.lines[0];
+    const last = r.lines[r.lines.length - 1];
     return {
       name,
       title: name === 'Intro' || name === 'Outro' ? name : name + ' ' + counts[name],
+      start: first.start,
+      end: last.end,
       lines: r.lines,
     };
   });

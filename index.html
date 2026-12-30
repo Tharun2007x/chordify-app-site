@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ChordFinder — chords for any song</title>
-<meta name="theme-color" content="#d94f2b">
+<meta name="theme-color" content="#dc2626">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="assets/icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
@@ -85,10 +85,22 @@
       <div class="controls">
         <button class="btn ghost" id="playBtn" aria-label="Play">▶</button>
         <button class="btn ghost fav-btn" id="favBtn" aria-label="Add to favourites" title="Save to favourites">☆</button>
+        <div class="speed-box">
+          <button class="btn small speed-btn" id="speedBtn" aria-haspopup="listbox" aria-expanded="false" title="Playback speed">1× ▾</button>
+          <div class="speed-menu hidden" id="speedMenu" role="listbox" aria-label="Playback speed">
+            <button class="speed-opt" data-speed="0.5" role="option">0.5×</button>
+            <button class="speed-opt" data-speed="0.75" role="option">0.75×</button>
+            <button class="speed-opt" data-speed="1" role="option">1×</button>
+            <button class="speed-opt" data-speed="1.25" role="option">1.25×</button>
+            <button class="speed-opt" data-speed="1.5" role="option">1.5×</button>
+          </div>
+        </div>
         <div class="time"><span id="curTime">0:00</span> / <span id="durTime">0:00</span></div>
         <audio id="audio" preload="auto"></audio>
       </div>
     </div>
+
+    <div class="section-jump" id="sectionJump" aria-label="Jump to section"></div>
 
     <div class="beat-pulse" id="beatPulse">
       <div class="pulse-bars" id="pulseBars"></div>

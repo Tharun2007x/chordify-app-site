@@ -37,6 +37,7 @@ let lastUiBeatKey = '';
 let player = null;
 let sheetSections = null;
 let detectedKey = 'C';
+let speed = 1;
 
 function toast(msg, isErr = false) {
   const t = $('toast');
@@ -154,6 +155,7 @@ function setPlayerSource(buffer, type) {
   currentObjectUrl = URL.createObjectURL(blob);
   player.load(currentObjectUrl);
   player.setSemitones(signedTranspose());
+  player.setSpeed(speed);
 }
 
 function signedTranspose() {
@@ -289,6 +291,8 @@ function renderPulse() {
 
 function updateDiagram(label) {
   const d = $('diagram');
+  const card = d.closest('.player-card');
+  if (card) card.classList.toggle('piano-mode', instrument === 'piano');
   if (instrument === 'piano') {
     d.innerHTML = '<div class="piano-wrap">' + pianoSvg(label) + '</div>';
   } else {
@@ -507,7 +511,38 @@ function updateSheet() {
   if (sheet) sheet.textContent = text;
   const meta = $('sheetMeta');
   if (meta) meta.textContent = sheetMeta();
+  renderSectionJump();
   return text;
+}
+
+/** Buttons to jump to each section (Intro, Verse 1, Chorus 1, …). */
+function renderSectionJump() {
+  const wrap = $('sectionJump');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+  const secs = (sheetSections || []).filter((s) => s.start !== null && s.start !== undefined);
+  wrap.classList.toggle('hidden', secs.length < 2);
+  for (const sec of secs) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'jump-btn';
+    b.textContent = sec.title;
+    b.title = 'Jump to ' + sec.title + ' (' + fmtTime(sec.start) + ')';
+    b.addEventListener('click', () => jumpToTime(sec.start));
+    wrap.appendChild(b);
+  }
+}
+
+function jumpToTime(t) {
+  const audio = $('audio');
+  if (!Number.isFinite(t)) return;
+  const target = Math.max(0, Math.min(duration - 0.05, t));
+  audio.currentTime = target;
+  followMode = true;
+  updateFollowButton();
+  lastUiBeatKey = '';
+  updatePlayback(true);
+  if (audio.paused) player.play().catch(() => {});
 }
 
 function sheetMeta() {
@@ -1031,6 +1066,35 @@ function wire() {
     lastUiBeatKey = '';
     updatePlayback(true);
   });
+
+  // playback speed: 0.5x / 0.75x / 1x / 1.25x / 1.5x
+  const speedBtn = $('speedBtn');
+  const speedMenu = $('speedMenu');
+  const setSpeed = (v) => {
+    speed = Number(v) || 1;
+    speedBtn.textContent = speed + '× ▾';
+    speedBtn.classList.toggle('on', speed !== 1);
+    player.setSpeed(speed);
+    document.querySelectorAll('.speed-opt').forEach((el) =>
+      el.classList.toggle('sel', Number(el.dataset.speed) === speed));
+    speedMenu.classList.add('hidden');
+    speedBtn.setAttribute('aria-expanded', 'false');
+  };
+  speedBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const open = speedMenu.classList.contains('hidden');
+    speedMenu.classList.toggle('hidden', !open);
+    speedBtn.setAttribute('aria-expanded', String(open));
+  });
+  speedMenu.addEventListener('click', (e) => {
+    const opt = e.target.closest('.speed-opt');
+    if (opt) { e.stopPropagation(); setSpeed(opt.dataset.speed); }
+  });
+  document.addEventListener('click', () => {
+    speedMenu.classList.add('hidden');
+    speedBtn.setAttribute('aria-expanded', 'false');
+  });
+  setSpeed(1);
   $('meterSel').addEventListener('change', () => {
     meterOverride = Number($('meterSel').value) || 0;
     applyMeter();
@@ -1164,7 +1228,7 @@ function exportSheetPng() {
   for (const line of body.split('\n')) {
     if (line.startsWith('[')) {
       ctx.font = 'bold 24px Georgia, serif';
-      ctx.fillStyle = '#d94f2b';
+      ctx.fillStyle = '#dc2626';
       ctx.fillText(line, margin, y);
       ctx.font = '22px "Courier New", monospace';
       ctx.fillStyle = '#111';
