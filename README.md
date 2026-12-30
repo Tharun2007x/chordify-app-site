@@ -47,7 +47,15 @@ Beat tracking runs in a Web Worker (`src/beat-worker.js`) so the page stays resp
   `src/player.js`), so you can play along in any key. At transpose 0 the element is routed
   straight out (no worklet in the path); when a transpose is active the ~133 ms worklet
   latency is subtracted from the playback clock so the chords stay in sync.
-- **Note names are written with flats** (`Db`, `Eb`, `Gb`, `Ab`, `Bb`), never sharps.
+- **Note names** are written `C#, Eb, F#, Ab, Bb` (never Db, Gb, D#, G#, A#).
+- **Piano keyboard**: a full-width keyboard under the player with note names on the keys,
+  the root marked `R` and every chord tone lit (root in accent red, others in amber). It is
+  shown on phones too (guitar/ukulele grips are hidden on small screens).
+- **Section jump**: buttons under the player (Intro · Chorus 1 · Bridge 2 · …) jump straight
+  to that section's start.
+- **Playback speed**: 0.5× / 0.75× / 1× / 1.25× / 1.5×. Pitch stays the same (the SoundTouch
+  worklet compensates while a transpose is active; the browser's preservesPitch otherwise).
+- **Palette**: musical red + warm amber on a cream background; touch targets ≥44 px on mobile.
 - **Auto-follow**: the grid scrolls to keep the active red cell centred (the scroll is
   rect-based so it works regardless of page scroll); scrolling by hand pauses it, press
   **◎ Follow** or play to resume.
