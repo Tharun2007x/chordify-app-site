@@ -1,5 +1,4 @@
-import { decodePlan } from './plan.js';
-import { analyze, decodeBeatSync, snapSegmentsToGrid } from './chords.js';
+import { decodeBeatSync, snapSegmentsToGrid } from './chords.js';
 import { searchYoutube, fetchAudio } from './yt.js';
 import { loadDiagramDb, gripSvg, pianoSvg, transposeLabel } from './diagrams.js';
 import { listFavorites, saveFavorite, deleteFavorite } from './store.js';
@@ -9,10 +8,8 @@ import { buildBars, buildSections, renderSheet as renderSheetText, detectKey, al
 const $ = (id) => document.getElementById(id);
 const TARGET_SR = 22050;
 
-let plan = null;
 let config = null;
-let session = null;
-let chordDb = { guitar: null, ukulele: null, piano: null };
+let chordDb = { guitar: null, ukulele: null };
 let segments = [];
 let emissions = null;
 let frameDuration = 0;
@@ -25,6 +22,9 @@ let meterOverride = 0;
 let activeBeat = -1;
 let beatMap = [];
 let beatWorker = null;
+let chordWorker = null;
+let chordWorkerReady = null;
+let chordWorkerLoading = new Map();
 let currentObjectUrl = null;
 let audioBlob = null;
 let audioType = 'audio/wav';
@@ -85,7 +85,11 @@ function displayChord(label) {
 }
 
 function progress(label, frac, stepIdx) {
-  $('progressLabel').textContent = label;
+  const el = $('progressLabel');
+  if (!el.querySelector('.eq')) {
+    el.innerHTML = '<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span><span></span>';
+  }
+  el.querySelector('span:last-child').textContent = label;
   const pct = Math.max(0, Math.min(1, frac)) * 100;
   $('progressFill').style.width = pct.toFixed(1) + '%';
   $('progressPct').textContent = Math.round(pct) + '%';
@@ -95,21 +99,67 @@ function progress(label, frac, stepIdx) {
   });
 }
 
-async function loadEngine() {
-  $('engineBadge').textContent = 'loading engine…';
-  const [planRes, cfgRes] = await Promise.all([
-    fetch('assets/models/cqt-plan.bin'),
-    fetch('assets/models/config.json'),
-  ]);
-  plan = decodePlan(new Uint8Array(await planRes.arrayBuffer()));
-  config = await cfgRes.json();
+function setBadge(text, kind) {
+  const b = $('engineBadge');
+  b.textContent = text;
+  b.classList.toggle('ready', kind === 'ready');
+  b.classList.toggle('error', kind === 'error');
+}
 
-  ort.env.wasm.numThreads = 1;
-  ort.env.wasm.wasmPaths = new URL('assets/ort/', location.href).href;
-  session = await ort.InferenceSession.create('assets/models/chordnet.onnx', {
-    executionProviders: ['wasm'],
+async function loadEngine() {
+  setBadge('loading engine…');
+  config = await fetch('assets/models/config.json').then((r) => r.json());
+  // The chord model loads in a worker (keeps the page responsive on phones).
+  chordWorker = new Worker('src/chord-worker.js', { type: 'module' });
+  chordWorkerLoading = new Map();
+  let resolveReady;
+  chordWorkerReady = new Promise((res) => { resolveReady = res; });
+  chordWorker.addEventListener('message', (e) => {
+    const d = e.data || {};
+    if (d.type === 'ready') {
+      setBadge('engine ready', 'ready');
+      resolveReady();
+      return;
+    }
+    if (d.type === 'load-error') {
+      setBadge('engine error', 'error');
+      return;
+    }
+    if (d.id && chordWorkerLoading.has(d.id)) {
+      chordWorkerLoading.get(d.id)(d);
+    }
   });
-  $('engineBadge').textContent = 'engine ready';
+  chordWorker.addEventListener('error', (e) => {
+    console.warn('chord worker error', e);
+    setBadge('engine error', 'error');
+  });
+  chordWorker.postMessage({ type: 'warm' });
+}
+
+/** Run the chord pipeline (CQT + ONNX + Viterbi) in the worker. */
+async function runChordWorker(pcm22, onProgress) {
+  if (!chordWorkerReady) await loadEngine();
+  await chordWorkerReady;
+  const id = Math.random().toString(36).slice(2);
+  return new Promise((resolve, reject) => {
+    chordWorkerLoading.set(id, (d) => {
+      if (d.error) {
+        chordWorkerLoading.delete(id);
+        reject(new Error(d.error));
+        return;
+      }
+      if (d.progress !== undefined) {
+        onProgress(d.label || 'Analyzing chords…', d.progress);
+        return;
+      }
+      if (d.result) {
+        chordWorkerLoading.delete(id);
+        resolve(d.result);
+      }
+    });
+    const copy = pcm22.slice();
+    chordWorker.postMessage({ type: 'analyze', id, pcm: copy.buffer }, [copy.buffer]);
+  });
 }
 
 async function loadDiagrams() {
@@ -245,7 +295,8 @@ function renderGrid() {
       cell.addEventListener('click', () => {
         const audio = $('audio');
         audio.currentTime = c.start + 0.01;
-        audio.play();
+        // player.play() is synchronous for iOS (keeps the user-gesture context)
+        (player || audio).play().catch?.(() => {});
         followMode = true;
         updateFollowButton();
       });
@@ -269,7 +320,7 @@ function renderSegmentsFallback() {
     cell.className = 'cell chg';
     cell.style.marginBottom = '4px';
     cell.textContent = displayChord(s.label) + '  ·  ' + fmtTime(s.start);
-    cell.addEventListener('click', () => { const a = $('audio'); a.currentTime = s.start + 0.01; a.play(); });
+    cell.addEventListener('click', () => { const a = $('audio'); a.currentTime = s.start + 0.01; (player || a).play().catch?.(() => {}); });
     wrap.appendChild(cell);
   }
   grid.appendChild(wrap);
@@ -580,7 +631,7 @@ async function processAudio({ arrayBuffer, audioTypeHint, title, sub, thumb, kin
     showSteps(['Audio', 'Chords', 'Beats & bars', 'Ready']);
     progress('Decoding audio…', 0.02, 0);
 
-    if (!session) await loadEngine();
+    if (!chordWorker) await loadEngine();
     if (!chordDb.guitar) await loadDiagrams();
 
     // decodeAudioData detaches its input buffer, so build the player blob first
@@ -593,7 +644,7 @@ async function processAudio({ arrayBuffer, audioTypeHint, title, sub, thumb, kin
     const totalDuration = mono.length / srcRate;
 
     const chordStart = performance.now();
-    const res = await analyze(pcm22, plan, config, ort, session, (label, frac) => {
+    const res = await runChordWorker(pcm22, (label, frac) => {
       progress(label, 0.05 + frac * 0.42, 1);
     });
     segments = res.segments;
@@ -739,7 +790,7 @@ async function toggleFavorite() {
 
 async function openFavorite(record) {
   try {
-    if (!session) await loadEngine();
+    if (!chordWorker) await loadEngine();
     if (!chordDb.guitar) await loadDiagrams();
     show('home', false);
     show('result', false);
@@ -840,21 +891,24 @@ async function doSearch(e) {
   if (e) e.preventDefault();
   const q = $('searchInput').value.trim();
   if (!q) return;
-  $('searchStatus').classList.remove('hidden');
-  $('searchStatus').textContent = 'Searching YouTube…';
+  const status = $('searchStatus');
+  status.classList.remove('hidden');
+  status.classList.add('loading');
+  status.textContent = 'Searching YouTube…';
   $('results').classList.add('hidden');
   $('results').innerHTML = '';
   try {
     const list = await searchYoutube(q, 7);
-    if (!list.length) { $('searchStatus').textContent = 'No results found.'; return; }
-    $('searchStatus').textContent = `Pick the right version for "${q}"`;
+    status.classList.remove('loading');
+    if (!list.length) { status.textContent = 'No results found.'; return; }
+    status.textContent = `Pick the right version for "${q}"`;
     $('results').classList.remove('hidden');
     let i = 0;
     for (const v of list) {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'res';
-      b.style.animationDelay = (i++ * 35) + 'ms';
+      b.style.animationDelay = (i++ * 55) + 'ms';
       b.innerHTML = `<img src="${v.thumb}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` +
         `<span><div class="res-title"></div><div class="res-sub"></div></span>` +
         `<span class="res-dur">${fmtTime(v.seconds)}</span>`;
@@ -864,8 +918,8 @@ async function doSearch(e) {
       $('results').appendChild(b);
     }
   } catch (err) {
-    console.error(err);
-    $('searchStatus').textContent = 'Search failed: ' + (err.message || err) + '. Try the upload button instead.';
+    status.classList.remove('loading');
+    status.textContent = 'Search failed: ' + (err.message || err) + '. Try the upload button instead.';
   }
 }
 
@@ -877,7 +931,7 @@ async function pickVideo(v, btn) {
   showSteps(['Audio', 'Chords', 'Beats & bars', 'Ready']);
   progress('Downloading audio…', 0.02, 0);
   try {
-    if (!session) await loadEngine();
+    if (!chordWorker) await loadEngine();
     if (!chordDb.guitar) await loadDiagrams();
     const { buffer: buf, type } = await fetchAudio(v.id, (frac) => {
       progress('Downloading audio… ' + Math.round(frac * 100) + '%', 0.02 + frac * 0.03, 0);
@@ -972,7 +1026,8 @@ function updateFollowButton() {
   const b = $('followBtn');
   if (!b) return;
   b.classList.toggle('on', followMode);
-  b.textContent = followMode ? '◎ Following' : '◎ Follow';
+  b.innerHTML = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor" stroke="none"/></svg> ' +
+    (followMode ? 'Following' : 'Follow');
   b.title = followMode ? 'Grid follows playback' : 'Click to follow playback again';
 }
 
@@ -1266,7 +1321,55 @@ function registerServiceWorker() {
   });
 }
 
+/* ---------------- opening splash ---------------- */
+
+function runSplash() {
+  const s = $('splash');
+  if (!s) return;
+  let seen = false;
+  try { seen = sessionStorage.getItem('cf_splash') === '1'; } catch {}
+  if (seen || new URLSearchParams(location.search).has('nosplash')) {
+    s.remove();
+    return;
+  }
+  try { sessionStorage.setItem('cf_splash', '1'); } catch {}
+  setTimeout(() => s.classList.add('splash-leaving'), 1500);
+  setTimeout(() => s.remove(), 2000);
+}
+
+/* ---------------- global feedback ---------------- */
+
+function wireGlobalFeedback() {
+  document.addEventListener('pointerdown', (e) => {
+    const b = e.target.closest('button, .res, .fav-open, .cell');
+    if (b) b.classList.add('pressed');
+  });
+  document.addEventListener('pointerup', () => {
+    document.querySelectorAll('.pressed').forEach((el) => el.classList.remove('pressed'));
+  });
+  document.addEventListener('pointercancel', () => {
+    document.querySelectorAll('.pressed').forEach((el) => el.classList.remove('pressed'));
+  });
+}
+
+/* ---------------- iOS audio unlock ---------------- */
+
+// iOS only starts Web Audio / media after a user gesture. Build the graph on
+// the first tap so playback is ready when the user presses play.
+function unlockAudioOnFirstGesture() {
+  const unlock = () => {
+    try { if (player) player._build(); } catch {}
+    window.removeEventListener('pointerdown', unlock);
+    window.removeEventListener('keydown', unlock);
+  };
+  window.addEventListener('pointerdown', unlock, { once: true });
+  window.addEventListener('keydown', unlock, { once: true });
+}
+
 wire();
+runSplash();
+wireGlobalFeedback();
+unlockAudioOnFirstGesture();
 registerServiceWorker();
 loadEngine().then(() => {
   loadDiagrams().catch((e) => console.warn('diagram db', e));
@@ -1275,6 +1378,6 @@ loadEngine().then(() => {
   if (q.has('demo')) handleDemo();
 }).catch((e) => {
   console.error(e);
-  $('engineBadge').textContent = 'engine error';
+  setBadge('engine error', 'error');
   toast('Model load failed: ' + (e && e.message ? e.message : e), true);
 });

@@ -72,7 +72,7 @@
         <div class="track-title" id="trackTitle">—</div>
         <div class="track-sub" id="trackSub"></div>
       </div>
-      <button class="btn small" id="backBtn">⌂ Home</button>
+      <button class="btn small" id="backBtn"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5M5.5 10v9.5h13V10"/></svg> Home</button>
     </div>
 
     <div class="player-card">
@@ -133,10 +133,10 @@
         <button class="btn small" id="exportBtn">Export sheet</button>
       </div>
       <div class="tool"><label>Scroll</label>
-        <button class="btn small" id="followBtn">◎ Following</button>
+        <button class="btn small" id="followBtn"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor" stroke="none"/></svg> Following</button>
       </div>
       <div class="tool">
-        <button class="btn small" id="sheetToggleBtn">📄 Chord sheet</button>
+        <button class="btn small" id="sheetToggleBtn"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"/></svg> Chord sheet</button>
       </div>
     </div>
 
@@ -167,15 +167,15 @@
     <div class="modal-sub">Pick a format. Your song title, key, tempo and transpose are included on the sheet.</div>
     <div class="modal-opts">
       <button class="modal-opt" id="expPdf">
-        <span class="mo-icon">🖨</span>
+        <span class="mo-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V3h12v6M6 18h12v3H6zM6 14h12a3 3 0 0 0 0-6H6a3 3 0 0 0 0 6z"/></svg></span>
         <span><span class="mo-name">Print / Save as PDF</span><span class="mo-desc">Clean A4 sheet — use “Save as PDF” in the print dialog</span></span>
       </button>
       <button class="modal-opt" id="expPng">
-        <span class="mo-icon">🖼</span>
+        <span class="mo-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.6"/><path d="m4 17 5-5 4 4 3-3 4 4"/></svg></span>
         <span><span class="mo-name">PNG image</span><span class="mo-desc">A4-sized picture you can share in chat or save to photos</span></span>
       </button>
       <button class="modal-opt" id="expTxt">
-        <span class="mo-icon">📋</span>
+        <span class="mo-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h2"/></svg></span>
         <span><span class="mo-name">Copy text</span><span class="mo-desc">Plain-text chord sheet to your clipboard</span></span>
       </button>
     </div>
@@ -185,7 +185,15 @@
 
 <div class="toast hidden" id="toast"></div>
 
-<script src="assets/ort/ort.wasm.min.js"></script>
+<div class="splash" id="splash" aria-hidden="true">
+  <div class="splash-inner">
+    <div class="splash-mark">♪</div>
+    <div class="splash-title">ChordFinder</div>
+    <div class="splash-sub">Chords for any song</div>
+    <div class="splash-credit">Developed by <b>Tharun Prabashwara</b></div>
+  </div>
+</div>
+
 <script type="module" src="src/app.js"></script>
 </body>
 </html>

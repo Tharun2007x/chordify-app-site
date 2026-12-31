@@ -2,6 +2,20 @@ const NOTE_INDEX = { C: 0, 'C#': 1, Db: 1, D: 2, 'D#': 3, Eb: 3, E: 4, F: 5, 'F#
 // display names: C#, Eb, F#, Ab, Bb (no Db / Gb / D# / G# / A#)
 const NOTE_NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 
+// Literal colours (not CSS vars): Safari/WebKit does not resolve var() inside
+// SVG presentation attributes, which left iPhone/iPad diagrams blank.
+const C = {
+  accent: '#dc2626',
+  amber: '#f59e0b',
+  amberInk: '#3d2200',
+  ink: '#141127',
+  ink2: '#3b3552',
+  stage: '#17132b',
+  muted: '#a8a3c0',
+  pianoWhite: '#fffdf8',
+  white: '#ffffff',
+};
+
 const dbCache = {};
 
 async function loadDb(name) {
@@ -102,14 +116,14 @@ export function gripSvg(db, label) {
       if (rel < 0 || rel >= rows) continue;
       const cy = padT + rel * rowH + rowH / 2;
       s += `<circle cx="${x}" cy="${cy}" r="${Math.min(7, gap * 0.42)}" fill="currentColor"/>`;
-      if (fingers[i] > 0) s += `<text x="${x}" y="${cy + 3}" font-size="8" text-anchor="middle" fill="var(--chord-bg)">${fingers[i]}</text>`;
+      if (fingers[i] > 0) s += `<text x="${x}" y="${cy + 3}" font-size="8" text-anchor="middle" fill="${C.stage}">${fingers[i]}</text>`;
     }
   }
   s += '</svg>';
   return s;
 }
 
-/** Horizontal piano keyboard with the chord tones lit and note names on keys. */
+/** Single-octave piano keyboard (C–B) with the chord tones lit and note names on keys. */
 export function pianoSvg(label) {
   const lab = label;
   if (!lab || lab === 'N' || lab === 'X') return '';
@@ -132,42 +146,36 @@ export function pianoSvg(label) {
   const whitePcs = [0, 2, 4, 5, 7, 9, 11];
   const blackAfter = { 0: 1, 2: 3, 5: 6, 7: 8, 9: 10 };
   const W = 364;
-  const H = 128;
-  const whiteW = W / 14;
-  const nbW = whiteW * 0.62;
-  let s = `<svg viewBox="0 0 ${W} ${H}" class="piano" xmlns="http://www.w3.org/2000/svg">`;
+  const H = 136;
+  const whiteW = W / 7;
+  const nbW = whiteW * 0.6;
+  let s = `<svg viewBox="0 0 ${W} ${H}" class="piano" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${label}">`;
 
-  // white keys
-  let wi = 0;
-  for (let oct = 0; oct < 2; oct++) {
-    for (const pc of whitePcs) {
-      const isRoot = pc === rootPc;
-      const on = tones.has(pc);
-      const fill = isRoot ? 'var(--accent)' : on ? 'var(--accent-soft)' : '#ffffff';
-      const textFill = on ? '#ffffff' : '#3a3a3a';
-      const x = wi * whiteW;
-      s += `<rect x="${x + 0.5}" y="0" width="${whiteW - 1}" height="${H}" rx="5" fill="${fill}" stroke="#1e1b4b" stroke-width="1.2"/>`;
-      s += `<text x="${x + whiteW / 2}" y="${H - 12}" text-anchor="middle" font-size="11" font-weight="700" fill="${textFill}">${NOTE_NAMES[pc]}</text>`;
-      if (isRoot) s += `<text x="${x + whiteW / 2}" y="18" text-anchor="middle" font-size="9" font-weight="700" fill="#ffffff">R</text>`;
-      wi++;
-    }
+  // white keys (one octave)
+  for (let i = 0; i < 7; i++) {
+    const pc = whitePcs[i];
+    const isRoot = pc === rootPc;
+    const on = tones.has(pc);
+    const fill = isRoot ? C.accent : on ? C.amber : C.pianoWhite;
+    const textFill = isRoot ? C.white : on ? C.amberInk : C.ink2;
+    const x = i * whiteW;
+    s += `<rect x="${x + 1}" y="1" width="${whiteW - 2}" height="${H - 2}" rx="7" fill="${fill}" stroke="${C.stage}" stroke-width="1.4"/>`;
+    s += `<text x="${x + whiteW / 2}" y="${H - 13}" text-anchor="middle" font-size="14" font-weight="700" fill="${textFill}">${NOTE_NAMES[pc]}</text>`;
+    if (isRoot) s += `<text x="${x + whiteW / 2}" y="21" text-anchor="middle" font-size="10" font-weight="800" fill="${C.white}">R</text>`;
   }
 
   // black keys
-  wi = 0;
-  for (let oct = 0; oct < 2; oct++) {
-    for (const pc of whitePcs) {
-      wi++;
-      const black = blackAfter[pc];
-      if (black === undefined || wi >= 14) continue;
-      const isRoot = black === rootPc;
-      const on = tones.has(black);
-      const fill = isRoot ? 'var(--accent)' : on ? 'var(--accent-soft)' : '#1e1b4b';
-      const textFill = on ? '#ffffff' : '#c9c5e3';
-      const bx = wi * whiteW - nbW / 2;
-      s += `<rect x="${bx}" y="0" width="${nbW}" height="${H * 0.6}" rx="4" fill="${fill}" stroke="#1e1b4b" stroke-width="1"/>`;
-      s += `<text x="${bx + nbW / 2}" y="${H * 0.6 - 8}" text-anchor="middle" font-size="9" font-weight="600" fill="${textFill}">${NOTE_NAMES[black]}</text>`;
-    }
+  for (let i = 0; i < 7; i++) {
+    const pc = whitePcs[i];
+    const black = blackAfter[pc];
+    if (black === undefined || i === 6) continue;
+    const isRoot = black === rootPc;
+    const on = tones.has(black);
+    const fill = isRoot ? C.accent : on ? C.amber : C.stage;
+    const textFill = isRoot ? C.white : on ? C.amberInk : C.muted;
+    const bx = (i + 1) * whiteW - nbW / 2;
+    s += `<rect x="${bx}" y="1" width="${nbW}" height="${H * 0.58}" rx="5" fill="${fill}" stroke="${C.stage}" stroke-width="1.2"/>`;
+    s += `<text x="${bx + nbW / 2}" y="${H * 0.58 - 9}" text-anchor="middle" font-size="10" font-weight="700" fill="${textFill}">${NOTE_NAMES[black]}</text>`;
   }
   s += '</svg>';
   return s;

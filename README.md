@@ -56,6 +56,13 @@ Beat tracking runs in a Web Worker (`src/beat-worker.js`) so the page stays resp
 - **Playback speed**: 0.5× / 0.75× / 1× / 1.25× / 1.5×. Pitch stays the same (the SoundTouch
   worklet compensates while a transpose is active; the browser's preservesPitch otherwise).
 - **Palette**: musical red + warm amber on a cream background; touch targets ≥44 px on mobile.
+- **Opening splash**: the brand mark pops in, then the name and credit rise, and it fades
+  out (once per browser session; `?nosplash` skips it).
+- **iPhone / iPad**: the whole chord pipeline (CQT + ONNX) runs in a Web Worker
+  (`src/chord-worker.js`), so the page never freezes. `el.play()` is called synchronously
+  inside the tap (iOS gesture rule) and the SoundTouch worklet loads in the background.
+  SVG diagrams use literal colours (WebKit ignores `var()` in SVG presentation attributes).
+- **Piano keyboard**: one octave (C–B), 7 white + 5 black keys with note names.
 - **Auto-follow**: the grid scrolls to keep the active red cell centred (the scroll is
   rect-based so it works regardless of page scroll); scrolling by hand pauses it, press
   **◎ Follow** or play to resume.

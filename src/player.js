@@ -1,16 +1,17 @@
 // Audio playback with live pitch shifting (transpose) using the SoundTouchJS
-// AudioWorklet, plus playback speed. Falls back to the plain <audio> element
-// when the worklet or AudioContext is unavailable.
+// AudioWorklet, plus playback speed.
+//
+// iOS Safari rules baked in:
+//  - el.play() must be called SYNCHRONOUSLY inside the user gesture. The
+//    Web Audio graph is built synchronously too (no awaits before play()).
+//  - The worklet module is registered asynchronously afterwards; until it is
+//    ready (or if it fails) the element goes straight to the destination.
+//  - If the worklet graph can't be built, the element is reconnected to the
+//    destination so audio is never silenced.
 //
 // The worklet's WSOLA stretcher adds a fixed ~133 ms delay between the
-// <audio> element's clock and what you hear. So at transpose 0 we route the
-// element straight to the output (no worklet in the path, no delay), and while
-// a transpose is active we expose `latency` so the UI can compensate.
-//
-// For speed: with the worklet in the path the source's playbackRate must equal
-// the node's `playbackRate` param (the processor compensates pitch itself, so
-// the element's own preservesPitch is turned off). Without the worklet the
-// browser's native preservesPitch handles the tempo change.
+// <audio> element's clock and what you hear, so we expose `latency` while
+// the worklet is in the path.
 
 import { SoundTouchNode } from '../assets/soundtouch/SoundTouchNode.js';
 
@@ -25,6 +26,8 @@ export class Player {
     this.stNode = null;
     this.graphTried = false;
     this.graphOk = false;
+    this.workletTried = false;
+    this.workletLoading = null;
     this.semitones = 0;
     this.speed = 1;
     this.routedWorklet = false;
@@ -46,50 +49,80 @@ export class Player {
     this.el.load();
   }
 
-  /** Build the Web Audio graph once. Must be called from a user gesture at least once to resume. */
-  async _ensureGraph() {
+  _resume() {
+    if (this.ctx && this.ctx.state === 'suspended') {
+      try { this.ctx.resume(); } catch {}
+    }
+  }
+
+  /** Synchronous: create the context, source node and direct route. */
+  _build() {
     if (this.graphTried) return;
     this.graphTried = true;
     try {
       const Ctx = window.AudioContext || window.webkitAudioContext;
       if (!Ctx) return;
       this.ctx = new Ctx();
-      await SoundTouchNode.register(this.ctx, PROCESSOR_URL);
+      this._resume();
       this.source = this.ctx.createMediaElementSource(this.el);
-      this.stNode = new SoundTouchNode({ context: this.ctx });
+      this.source.connect(this.ctx.destination);
       this.graphOk = true;
-      this.routedWorklet = null;
-      this._applyRoute();
+      this.routedWorklet = false;
+      this._applyPlayback();
+      // Worklet (pitch shift) loads in the background; never blocks play().
+      this._loadWorklet();
     } catch (e) {
-      console.warn('audio worklet unavailable, using plain audio', e);
+      console.warn('audio graph unavailable, using plain audio', e);
       this.graphOk = false;
+      this.source = null;
       this.stNode = null;
     }
   }
 
+  /** Async: register the SoundTouch processor and create its node. */
+  _loadWorklet() {
+    if (this.workletTried || !this.ctx) return this.workletLoading;
+    this.workletTried = true;
+    this.workletLoading = (async () => {
+      try {
+        await SoundTouchNode.register(this.ctx, PROCESSOR_URL);
+        this.stNode = new SoundTouchNode({ context: this.ctx });
+        this.stNode.playbackRate.value = 1.0;
+        this._applyRoute();
+      } catch (e) {
+        console.warn('audio worklet unavailable, using plain audio', e);
+        this.stNode = null;
+        this.routedWorklet = false;
+      }
+    })();
+    return this.workletLoading;
+  }
+
   /** Route through the worklet only while a transpose is active. */
   _applyRoute() {
-    if (!this.graphOk) {
-      this.el.preservesPitch = true;
-      this.el.playbackRate = this.speed;
-      return;
-    }
-    const useWorklet = this.semitones % 12 !== 0;
-    if (useWorklet !== this.routedWorklet) {
+    if (!this.graphOk || !this.ctx || !this.source) return;
+    const wantWorklet = !!this.stNode && this.semitones % 12 !== 0;
+    if (wantWorklet !== this.routedWorklet) {
       try { this.source.disconnect(); } catch {}
-      try { this.stNode.disconnect(); } catch {}
-      if (useWorklet) {
+      if (wantWorklet) {
+        try { this.stNode.disconnect(); } catch {}
         this.source.connect(this.stNode);
         this.stNode.connect(this.ctx.destination);
       } else {
         this.source.connect(this.ctx.destination);
       }
-      this.routedWorklet = useWorklet;
+      this.routedWorklet = wantWorklet;
     }
+    this._applyPlayback();
+  }
+
+  _applyPlayback() {
     // worklet in path: it compensates pitch for the element's playbackRate
-    this.el.preservesPitch = !useWorklet;
-    if (this.el.webkitPreservesPitch !== undefined) this.el.webkitPreservesPitch = !useWorklet;
-    this.el.playbackRate = this.speed;
+    const native = !this.routedWorklet;
+    try { this.el.preservesPitch = native; } catch {}
+    try { this.el.webkitPreservesPitch = native; } catch {}
+    try { this.el.mozPreservesPitch = native; } catch {}
+    try { this.el.playbackRate = this.speed; } catch {}
     if (this.stNode) {
       try {
         this.stNode.playbackRate.value = this.speed;
@@ -101,24 +134,30 @@ export class Player {
   /** Apply transpose in semitones to the playing audio (0 = original). */
   setSemitones(semitones) {
     this.semitones = semitones;
-    this._applyRoute();
+    if (this.stNode) this._applyRoute();
   }
 
   /** Playback speed, e.g. 0.5, 0.75, 1, 1.25, 1.5 (pitch stays the same). */
   setSpeed(speed) {
     this.speed = Number(speed) || 1;
-    this._applyRoute();
+    this._applyPlayback();
+    if (this.stNode) this._applyRoute();
   }
 
-  async play() {
-    await this._ensureGraph();
-    if (this.ctx && this.ctx.state === 'suspended') {
-      try { await this.ctx.resume(); } catch {}
+  /**
+   * Start playback. el.play() is called synchronously (no await before it)
+   * so iOS Safari keeps the user-gesture context.
+   */
+  play() {
+    this._build();
+    this._resume();
+    let p;
+    try {
+      p = this.el.play();
+    } catch (e) {
+      return Promise.reject(e);
     }
-    if (this.stNode) {
-      try { this.stNode.playbackRate.value = this.speed; } catch {}
-    }
-    return this.el.play();
+    return p;
   }
 
   pause() { this.el.pause(); }

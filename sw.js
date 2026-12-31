@@ -1,4 +1,4 @@
-const VERSION = 'chordfinder-v5';
+const VERSION = 'chordfinder-v7';
 const CORE = [
   './',
   './index.html',
@@ -11,6 +11,8 @@ const CORE = [
   './src/yt.js',
   './src/beats.js',
   './src/beat-worker.js',
+  './src/chord-worker.js',
+  './assets/ort/ort.wasm.min.mjs',
   './src/chords.js',
   './src/cqt.js',
   './src/fft.js',
@@ -35,11 +37,13 @@ const CORE = [
   './assets/icons/icon-192.png',
   './assets/icons/icon-512.png',
   './assets/icons/apple-touch-icon.png',
+  './assets/fonts/outfit-latin.woff2',
+  './assets/fonts/rubik-latin.woff2',
 ];
 
 const isHeavyAsset = (path) =>
   path.includes('/assets/models/') || path.includes('/assets/ort/') || path.includes('/assets/chords/') ||
-  path.includes('/assets/beatjs/') || path.includes('/assets/soundtouch/');
+  path.includes('/assets/beatjs/') || path.includes('/assets/soundtouch/') || path.includes('/assets/fonts/');
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
