@@ -81,16 +81,48 @@ button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 /* ---------- opening splash ---------- */
 .splash {
   position: fixed; inset: 0; z-index: 300;
-  display: grid; place-items: center;
+  display: grid; place-items: center; overflow: hidden;
   background:
-    radial-gradient(900px 520px at 50% -10%, rgba(245, 158, 11, .28) 0%, transparent 62%),
-    radial-gradient(700px 420px at 50% 110%, rgba(220, 38, 38, .14) 0%, transparent 60%),
+    radial-gradient(900px 520px at 50% -10%, rgba(245, 158, 11, .30) 0%, transparent 62%),
+    radial-gradient(700px 420px at 50% 110%, rgba(220, 38, 38, .16) 0%, transparent 60%),
     var(--bg);
-  transition: opacity .42s var(--ease-in), visibility .42s;
+  transition: opacity .45s var(--ease-in), visibility .45s;
 }
 .splash-leaving { opacity: 0; visibility: hidden; pointer-events: none; }
-.splash-inner { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; padding: 0 20px; }
+.splash-leaving .splash-inner { transform: scale(1.06); transition: transform .45s var(--ease-in); }
+.splash-inner { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; padding: 0 20px; position: relative; z-index: 1; }
+
+/* floating music notes */
+.splash-note {
+  position: absolute; color: var(--accent); opacity: 0;
+  font-family: var(--font-display); font-weight: 700; pointer-events: none;
+  animation: note-float 2.2s var(--ease-out) both;
+}
+.splash-note.n1 { left: 16%; top: 30%; font-size: 26px; color: var(--amber); animation-delay: .15s; }
+.splash-note.n2 { right: 18%; top: 24%; font-size: 32px; animation-delay: .35s; }
+.splash-note.n3 { left: 22%; bottom: 26%; font-size: 22px; color: var(--amber); animation-delay: .55s; }
+.splash-note.n4 { right: 14%; bottom: 30%; font-size: 28px; animation-delay: .75s; }
+@keyframes note-float {
+  0% { opacity: 0; transform: translateY(18px) scale(.6) rotate(-10deg); }
+  30% { opacity: .9; }
+  100% { opacity: 0; transform: translateY(-70px) scale(1.05) rotate(14deg); }
+}
+
+/* mark with pulsing rings */
+.splash-mark-wrap { position: relative; display: grid; place-items: center; width: 92px; height: 92px; }
+.splash-ring {
+  position: absolute; inset: 0; border-radius: 50%;
+  border: 2px solid rgba(220, 38, 38, .45);
+  animation: ring-pulse 1.8s var(--ease-out) .35s both;
+}
+.splash-ring.r2 { animation-delay: .65s; border-color: rgba(245, 158, 11, .55); }
+@keyframes ring-pulse {
+  0% { opacity: 0; transform: scale(.6); }
+  30% { opacity: 1; }
+  100% { opacity: 0; transform: scale(2.1); }
+}
 .splash-mark {
+  position: relative;
   width: 92px; height: 92px; border-radius: 26px;
   display: grid; place-items: center;
   background: linear-gradient(150deg, #ef4444 0%, var(--accent) 45%, #b91c1c 100%);
@@ -100,27 +132,44 @@ button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 }
 @keyframes splash-mark {
   0% { opacity: 0; transform: scale(.55) rotate(-12deg); }
-  60% { opacity: 1; transform: scale(1.06) rotate(2deg); }
+  60% { opacity: 1; transform: scale(1.08) rotate(3deg); }
+  80% { transform: scale(.98) rotate(-1deg); }
   100% { opacity: 1; transform: none; }
 }
 .splash-title {
   margin-top: 18px;
   font-family: var(--font-display); font-size: 40px; font-weight: 800; letter-spacing: -0.02em; color: var(--ink);
-  animation: splash-rise 620ms var(--ease-out) 220ms both;
+  animation: splash-title 640ms var(--ease-out) 200ms both;
+}
+@keyframes splash-title {
+  from { opacity: 0; transform: translateY(14px); letter-spacing: .08em; }
+  to { opacity: 1; transform: none; letter-spacing: -0.02em; }
 }
 .splash-sub {
   color: var(--muted); font-size: 15px;
-  animation: splash-rise 620ms var(--ease-out) 360ms both;
+  animation: splash-rise 620ms var(--ease-out) 380ms both;
 }
+/* little equaliser under the subtitle */
+.splash-eq { display: flex; align-items: flex-end; gap: 4px; height: 20px; margin-top: 10px; }
+.splash-eq i {
+  width: 4px; border-radius: 3px; background: linear-gradient(180deg, var(--amber-bright), var(--accent));
+  animation: eq-bounce .9s ease-in-out infinite; transform-origin: bottom;
+}
+.splash-eq i:nth-child(1) { height: 8px; animation-delay: 0s; }
+.splash-eq i:nth-child(2) { height: 16px; animation-delay: .12s; }
+.splash-eq i:nth-child(3) { height: 20px; animation-delay: .24s; }
+.splash-eq i:nth-child(4) { height: 13px; animation-delay: .36s; }
+.splash-eq i:nth-child(5) { height: 9px; animation-delay: .48s; }
 .splash-credit {
-  margin-top: 26px; font-size: 12px; letter-spacing: .04em; color: var(--muted);
-  animation: splash-rise 700ms var(--ease-out) 560ms both;
+  margin-top: 18px; font-size: 12px; letter-spacing: .04em; color: var(--muted);
+  animation: splash-rise 700ms var(--ease-out) 580ms both;
 }
 .splash-credit b { font-family: var(--font-display); font-weight: 700; font-size: 14px; color: var(--accent); letter-spacing: 0; }
 @keyframes splash-rise {
   from { opacity: 0; transform: translateY(14px); }
   to { opacity: 1; transform: none; }
 }
+@keyframes eq-bounce { 0%, 100% { transform: scaleY(.35); } 50% { transform: scaleY(1); } }
 
 /* ---------- header ---------- */
 .top {

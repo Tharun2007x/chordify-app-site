@@ -1,7 +1,7 @@
 import { decodeBeatSync, snapSegmentsToGrid } from './chords.js';
 import { searchYoutube, fetchAudio } from './yt.js';
 import { loadDiagramDb, gripSvg, pianoSvg, transposeLabel } from './diagrams.js';
-import { listFavorites, saveFavorite, deleteFavorite } from './store.js';
+import { listFavorites, saveFavorite, deleteFavorite, getFavoriteAudio } from './store.js';
 import { Player } from './player.js';
 import { buildBars, buildSections, renderSheet as renderSheetText, detectKey, alignOrigin, dominantChord } from './sheet.js';
 
@@ -798,8 +798,9 @@ async function openFavorite(record) {
     showSteps(['Audio', 'Chords', 'Beats & bars', 'Ready']);
     progress('Opening favourite…', 0.3, 0);
 
-    if (record.audio) {
-      setPlayerSource(await record.audio.arrayBuffer(), record.audio.type || 'audio/mp4');
+    const savedAudio = record.hasAudio ? await getFavoriteAudio(record.id) : null;
+    if (savedAudio) {
+      setPlayerSource(await savedAudio.arrayBuffer(), savedAudio.type || 'audio/mp4');
     } else if (record.kind === 'youtube' && record.videoId) {
       const { buffer, type } = await fetchAudio(record.videoId, (f) => progress('Downloading audio… ' + Math.round(f * 100) + '%', 0.05 + f * 0.3, 0));
       setPlayerSource(buffer, type);
@@ -874,7 +875,7 @@ async function loadFavorites() {
       `<button class="fav-del" type="button" title="Remove">×</button>`;
     row.querySelector('.fav-title').textContent = r.title;
     row.querySelector('.fav-sub').textContent = (r.author ? r.author.split(' · ')[0] + ' · ' : '') +
-      fmtTime(r.duration) + (r.bpm ? ' · ' + Math.round(r.bpm) + ' BPM' : '') + ' · ' + r.meter + '/4' + (r.audio ? ' · saved offline' : '');
+      fmtTime(r.duration) + (r.bpm ? ' · ' + Math.round(r.bpm) + ' BPM' : '') + ' · ' + r.meter + '/4' + (r.hasAudio ? ' · saved offline' : '');
     row.querySelector('.fav-open').addEventListener('click', () => openFavorite(r));
     row.querySelector('.fav-del').addEventListener('click', async (e) => {
       e.stopPropagation();
@@ -1325,16 +1326,19 @@ function registerServiceWorker() {
 
 function runSplash() {
   const s = $('splash');
-  if (!s) return;
+  if (!s) return Promise.resolve();
   let seen = false;
   try { seen = sessionStorage.getItem('cf_splash') === '1'; } catch {}
   if (seen || new URLSearchParams(location.search).has('nosplash')) {
     s.remove();
-    return;
+    return Promise.resolve();
   }
   try { sessionStorage.setItem('cf_splash', '1'); } catch {}
-  setTimeout(() => s.classList.add('splash-leaving'), 1500);
-  setTimeout(() => s.remove(), 2000);
+  // animation runs ~1.6 s, then the splash fades out and is removed
+  return new Promise((resolve) => {
+    setTimeout(() => s.classList.add('splash-leaving'), 1550);
+    setTimeout(() => { s.remove(); resolve(); }, 2000);
+  });
 }
 
 /* ---------------- global feedback ---------------- */
@@ -1367,17 +1371,26 @@ function unlockAudioOnFirstGesture() {
 }
 
 wire();
-runSplash();
 wireGlobalFeedback();
 unlockAudioOnFirstGesture();
 registerServiceWorker();
-loadEngine().then(() => {
-  loadDiagrams().catch((e) => console.warn('diagram db', e));
-  loadFavorites().catch((e) => console.warn('favourites', e));
-  const q = new URLSearchParams(location.search);
-  if (q.has('demo')) handleDemo();
-}).catch((e) => {
-  console.error(e);
-  setBadge('engine error', 'error');
-  toast('Model load failed: ' + (e && e.message ? e.message : e), true);
+
+// Boot order: paint the home page + splash first (instant), then start the
+// heavy work (worker: 15 MB wasm + 17 MB model, diagram JSON, favourites)
+// only after the splash is gone — phones stay smooth while the page loads.
+const splashDone = runSplash();
+splashDone.then(() => {
+  // small pause so the splash fade-out finishes painting before heavy work
+  setTimeout(() => {
+    loadFavorites().catch((e) => console.warn('favourites', e));
+    loadEngine().then(() => {
+      loadDiagrams().catch((e) => console.warn('diagram db', e));
+      const q = new URLSearchParams(location.search);
+      if (q.has('demo')) handleDemo();
+    }).catch((e) => {
+      console.error(e);
+      setBadge('engine error', 'error');
+      toast('Model load failed: ' + (e && e.message ? e.message : e), true);
+    });
+  }, 120);
 });
